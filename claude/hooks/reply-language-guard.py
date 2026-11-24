@@ -27,7 +27,11 @@
 
 ## 边界
 
-- `stop_hook_active` 为真（本 hook 已经拦过一次）时不再拦，防死循环。
+- 防死循环：**同一条用户消息只拦一次**（标记记在 `$TMPDIR/reply-language-guard/`）。
+  2026-11-24 前用的是 `stop_hook_active` 为真就让开——那个标记所有 Stop hook 共用，
+  别的 hook 先拦过一次，本 hook 就整轮哑火，所以换掉。
+- 收尾那一刻 transcript 常常还没写进最后一条回复，所以同时读 Stop 输入里的
+  `last_assistant_message`（2026-11-24 实测：只读文件时整篇英文回复被放行）。
 - 拿不到 transcript、解析出错 → 放行（fail-open，判不出来不许拦）。
 - 逃生阀：`REPLY_LANGUAGE_GUARD_SKIP=1`。
 - 只看语言，不看内容对不对；不弹给用户（block 的理由只给 agent 看）。
@@ -180,6 +184,29 @@ def judge(user_text: str, reply_text: str):
     return None
 
 
+def _marker_path(session_key: str) -> str:
+    import hashlib
+    d = os.path.join(os.environ.get("TMPDIR") or "/tmp", "reply-language-guard")
+    return os.path.join(d, hashlib.sha1(session_key.encode()).hexdigest()[:16])
+
+
+def _already_blocked(session_key: str, user_text: str) -> bool:
+    """同一条用户消息已经拦过一次 → True（放行）；否则记下这条、返回 False（去拦）。
+    写不了标记文件时宁可不拦（防止在只读 /tmp 上无限拦）。"""
+    import hashlib
+    h = hashlib.sha1(user_text.encode("utf-8", "ignore")).hexdigest()
+    p = _marker_path(session_key)
+    try:
+        if os.path.isfile(p) and open(p).read().strip() == h:
+            return True
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(h)
+        return False
+    except OSError:
+        return True
+
+
 def main() -> int:
     if os.environ.get("REPLY_LANGUAGE_GUARD_SKIP") == "1":
         return 0
@@ -187,8 +214,9 @@ def main() -> int:
         data = json.load(sys.stdin)
     except Exception:
         return 0
-    if data.get("stop_hook_active"):
-        return 0
+    # 防死循环：原先是 `stop_hook_active` 为真就让开。但那个标记**所有 Stop hook 共用**——
+    # 别的 hook 先拦过一次，本 hook 就整轮哑火（2026-11-24 实测：续轮整段英文没被拦）。
+    # 改成「同一条用户消息只拦一次」：拦过就记一笔，下次同一条消息直接放行，死循环照样不可能。
     tp = data.get("transcript_path") or ""
     if not tp or not os.path.isfile(tp):
         return 0
@@ -200,8 +228,16 @@ def main() -> int:
     if not ts:
         return 0
     user_text, reply_text = ts[-1]
+    # 收尾那一刻 transcript 里常常还没写进最后一条回复（2026-11-24 实测：回复落盘 27.370s，
+    # Stop hook 27.590s 起跑，读到的只有中间几句中文过程话 → 放行）。Stop 输入自带
+    # last_assistant_message，以它为准补上，不再只靠读文件。
+    last = data.get("last_assistant_message")
+    if isinstance(last, str) and last.strip() and last.strip() not in reply_text:
+        reply_text = (reply_text + "\n" + last).strip()
     hit = judge(user_text, reply_text)
     if not hit:
+        return 0
+    if _already_blocked(data.get("session_id") or tp, user_text):
         return 0
     letters, paras, ratio = hit
     reason = (
@@ -308,15 +344,27 @@ def _selftest() -> int:
     want(run([user("Is it done?"), asst(zh), real_notif, asst(eng)]) is None,
          "真人用英文问，通知后英文回复 → 放过（通知不改变参照语言）")
 
-    # main() 层：stop_hook_active 不再拦（防死循环）；逃生阀生效
+    # main() 层：每条用户消息只拦一次；stop_hook_active 不再让本 hook 哑火；
+    # 读 last_assistant_message 补上还没落盘的最后一条回复；逃生阀生效
     import io
     import contextlib
     p = tx([user("这个任务做完了吗？"), asst(eng)])
+    p_race = tx([user("网盘里有没有基因检测报告？"), asst(zh)])  # 文件里只有中文过程话
+    tmpdir = tempfile.mkdtemp()
+    old_tmp = os.environ.get("TMPDIR")
+    os.environ["TMPDIR"] = tmpdir
     try:
         for payload, env, expect_block, name in [
-            ({"transcript_path": p}, {}, True, "main：正常命中输出 decision=block"),
-            ({"transcript_path": p, "stop_hook_active": True}, {}, False, "main：stop_hook_active 时不再拦"),
-            ({"transcript_path": p}, {"REPLY_LANGUAGE_GUARD_SKIP": "1"}, False, "main：逃生阀生效"),
+            ({"transcript_path": p, "session_id": "s1"}, {}, True, "main：正常命中输出 decision=block"),
+            ({"transcript_path": p, "session_id": "s1", "stop_hook_active": True}, {}, False,
+             "main：同一条用户消息第二次收尾 → 放行（防死循环）"),
+            ({"transcript_path": p, "session_id": "s2", "stop_hook_active": True}, {}, True,
+             "main：别的 hook 先拦过（stop_hook_active）但本 hook 还没拦 → 照拦（2026-11-24 复刻）"),
+            ({"transcript_path": p_race, "session_id": "s3", "last_assistant_message": eng}, {}, True,
+             "main：最后一条英文回复还没落盘、只在 last_assistant_message 里 → 照拦（2026-11-24 复刻）"),
+            ({"transcript_path": p_race, "session_id": "s4", "last_assistant_message": zh}, {}, False,
+             "main：last_assistant_message 是中文 → 放行"),
+            ({"transcript_path": p, "session_id": "s5"}, {"REPLY_LANGUAGE_GUARD_SKIP": "1"}, False, "main：逃生阀生效"),
             ({"transcript_path": "/nonexistent.jsonl"}, {}, False, "main：拿不到 transcript 放行"),
         ]:
             old_in, buf = sys.stdin, io.StringIO()
@@ -336,6 +384,13 @@ def _selftest() -> int:
             want(('"decision": "block"' in buf.getvalue()) == expect_block, name)
     finally:
         os.unlink(p)
+        os.unlink(p_race)
+        if old_tmp is None:
+            os.environ.pop("TMPDIR", None)
+        else:
+            os.environ["TMPDIR"] = old_tmp
+        import shutil
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
     print(f"\n== selftest: {'PASS' if not fails else 'FAIL'}（{len(fails)} 条不过）")
     return 1 if fails else 0
