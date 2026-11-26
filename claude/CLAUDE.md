@@ -802,6 +802,12 @@ Ona / build-cli / Claude Code在罗氏网络里撞的墙（WebSearch报 `restric
   **平台的403不算护栏**:那次组织的令牌策略恰好把写操作全挡了，属侥幸；判断要在动手前做完。
 - commit时加co-author:`Co-authored-by: Ona <no-reply@ona.com>`。
 
+## 固定任务入口（用户的常驻工作，换项目也要认得出）
+
+- **每月东区&苏皖全文更新**：用户说「更新本月全文 / 上个月的文献 / 上个月东区的发表 / 把上个月的文章记到表里」之类，都是这件事（每月 1 号 9 点日历提醒触发）。
+  流程、表格编号、检索方法都在 `WY-workspace-P` 仓库的 memory `regional-author-lit-search-by-place-not-hospital` 与网盘「1.0 AI 工作进度 / 2026-11-26_WS04 计划与发表记录表 / progress.md」（文件夹 `1C8PcImiTC7_uTagPZJevizjREnFbTCj2`）。
+  **当前不在那个仓库时**：先读网盘那份 progress.md；中文库要用的 `zjlib_client.py` 只在 WY-workspace-P 里，读者证凭据在 Ona 用户密钥 `ZJLIB_ACCOUNT`（跨项目都能读到）。时间范围默认上一个完整自然月，开头写明查的日期段。
+
 ## 安全红线
 
 - 个人产出、含PII或内部机密的内容**绝不入git**(默认只留工作区 / `/tmp`)。
