@@ -163,3 +163,6 @@ alias ...='cd ../..'
 alias rm='rm -i'
 alias cp='cp -i'
 alias mv='mv -i'
+
+# ── 反向隧道：本机 Windows 用户名（tools/ona-tunnel.py 读它；本人工作账号，跟人走、换容器不变）──
+export ONA_TUNNEL_USER="${ONA_TUNNEL_USER:-wangy548}"
