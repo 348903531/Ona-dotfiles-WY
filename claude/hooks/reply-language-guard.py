@@ -53,7 +53,15 @@ MIN_EN_PARA_LETTERS = 150  # 「整段英文」累计字母数达到这个才拦
 EN_PARA_MIN_WORDS = 8      # 一段里至少这么多个英文单词才算「整段英文」
 EN_PARA_MAX_CJK = 0.10     # 且这一段中文字符占比低于这个（中文句子里夹英文名词不算）
 USER_CJK_RATIO = 0.30    # 用户消息里中文占比达到这个才算「用中文问」
-WANTS_ENGLISH = re.compile(r"英文|英语|English|english|in English|ENGLISH")
+# 只认「要我用英文答 / 要英文产出」的说法。2026-12-01 前写的是任何「英文」都放过，
+# 结果用户说「更新中文版和英文版PPT」「英文演讲词」这类**指称英文文件**的话，整轮被放过，
+# 压缩后两轮整段英文回复无人拦（用户原话：「最后回复我内容怎么变成英文了？」）。
+WANTS_ENGLISH = re.compile(
+    r"(用|以|改用|换成)\s*(英文|英语)\s*(回复|回答|答|写|说|讲|输出)"
+    r"|(英文|英语)\s*(回复|回答)|(翻译|译|转)成?\s*(英文|英语)|(写|起草)(一[封篇段份])?\s*(英文|英语)"
+    r"|(英文|英语)(邮件|信|摘要|稿|版本?的?(回复|内容))"
+    r"|\b(in|into)\s+English\b|\bEnglish\s+(reply|version|please)\b",
+    re.I)
 
 
 def _load_sibling():
@@ -316,6 +324,10 @@ def _selftest() -> int:
     want(run([user("这个任务做完了吗？"), asst(code_heavy)]) is None, "回复主要是代码块 → 放过")
     want(run([user("帮我写一封英文邮件给 Anand"), asst(eng)]) is None, "用户要英文 → 放过")
     want(run([user("Is the task done?"), asst(eng)]) is None, "英文提问 + 英文回复 → 放过")
+    want(run([user("然后更新之前的中文版和英文版 PPT，英文版每页加英文演讲词"), asst(eng)]) is not None,
+         "只是提到英文文件（英文版PPT/英文演讲词）≠ 要英文回复 → 照拦（2026-12-01 真实漏拦复刻）")
+    want(run([user("把这段翻译成英文"), asst(eng)]) is None, "要翻译成英文 → 放过")
+    want(run([user("请用英文回复我"), asst(eng)]) is None, "明说用英文回复 → 放过")
     want(run([user("这个任务做完了吗？"), asst(zh), notif("agent finished"), asst(eng)]) is not None,
          "后台任务通知之后的英文回复，仍按最后一条真人中文消息判 → 拦")
     want(run([user("这个任务做完了吗？"), asst("OK, done.")]) is None, "太短 → 放过")
