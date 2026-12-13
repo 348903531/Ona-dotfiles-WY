@@ -129,7 +129,9 @@ REGEN_CMD_RE = re.compile(
     # 上游 ppt-master 引擎：出片（写出 .pptx）的那一步。pptx_to_svg.py 刻意**不收**
     # ——它是「把现成 deck 拆成 SVG」的入料步，本身不产成品；而若那份现成 deck 是从
     # 线上下载来的，COMPARED_RE 会认到 get_media，本就该放行。
-    rf"|{_INTERP}\s+[^\n]{{0,200}}?\bsvg_to_pptx\.py",
+    rf"|{_INTERP}\s+[^\n]{{0,200}}?\bsvg_to_pptx\.py"
+    # 本仓导出入口（包着 svg_to_pptx，2026-11-10 起从零出片的默认），同样是「重新生成整份」
+    rf"|{_INTERP}\s+[^\n]{{0,200}}?\bppt_export\.py",
     re.I,
 )
 GENERATOR_FILE_RE = re.compile(
